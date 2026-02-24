@@ -1,0 +1,322 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../models/breeder_fish.dart';
+import '../../providers/fish_provider.dart';
+import '../../providers/strain_provider.dart';
+import '../../providers/fry_provider.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/image_picker_widget.dart';
+import 'package:intl/intl.dart';
+import '../../widgets/help_dialog.dart';
+import '../../utils/help_content.dart';
+
+class FishFormScreen extends StatefulWidget {
+  final BreederFish? fish;
+
+  const FishFormScreen({super.key, this.fish});
+
+  @override
+  State<FishFormScreen> createState() => _FishFormScreenState();
+}
+
+class _FishFormScreenState extends State<FishFormScreen> {
+  final _formKey = GlobalKey<FormState>();
+  late TextEditingController _nameCtrl;
+  late TextEditingController _characteristicsCtrl;
+  String? _imagePath;
+  String _gender = 'Male';
+  String? _strainId;
+  DateTime? _birthDate;
+  String _origin = 'Bought';
+  String? _sourceBatchId;
+  bool _saving = false;
+
+  bool get _isEdit => widget.fish != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final f = widget.fish;
+    _nameCtrl = TextEditingController(text: f?.name ?? '');
+    _characteristicsCtrl =
+        TextEditingController(text: f?.physicalCharacteristics ?? '');
+    _imagePath = f?.imagePath;
+    if (f != null) {
+      _gender = f.gender;
+      _strainId = f.strainId;
+      _birthDate = f.birthDate;
+      _origin = f.origin;
+      _sourceBatchId = f.sourceBatchId;
+    }
+    
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<FryProvider>().loadBatches();
+    });
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _characteristicsCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _birthDate ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now(),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.dark(
+              primary: AppTheme.accentCyan,
+              onPrimary: AppTheme.deepOcean,
+              surface: AppTheme.cardDark,
+              onSurface: Colors.white,
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null) {
+      setState(() => _birthDate = picked);
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _saving = true);
+
+    final fish = BreederFish(
+      id: widget.fish?.id,
+      strainId: _strainId,
+      name: _nameCtrl.text.trim(),
+      gender: _gender,
+      birthDate: _birthDate,
+      physicalCharacteristics: _characteristicsCtrl.text.trim(),
+      imagePath: _imagePath,
+      origin: _origin,
+      sourceBatchId: _origin == 'Bred' ? _sourceBatchId : null,
+      createdAt: widget.fish?.createdAt,
+    );
+
+    final provider = context.read<FishProvider>();
+    if (_isEdit) {
+      await provider.updateFish(fish);
+    } else {
+      await provider.addFish(fish);
+    }
+
+    if (!mounted) return;
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strains = context.watch<StrainProvider>().strains;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_isEdit ? 'Edit Fish' : 'New Breeder Fish'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => HelpDialog.show(context, AppHelp.fishDetail),
+            tooltip: 'Screen Help',
+          ),
+          if (_isEdit)
+            IconButton(
+              icon: const Icon(Icons.delete_outline, color: AppTheme.errorRed),
+              onPressed: () async {
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    backgroundColor: AppTheme.cardDark,
+                    title: const Text('Delete Fish?'),
+                    content: const Text(
+                        'This will permanently remove this fish record.\nIf it is used in a Breeding Pair, it will be cascaded and deleted from that pair.'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Delete',
+                            style: TextStyle(color: AppTheme.errorRed)),
+                      ),
+                    ],
+                  ),
+                );
+
+                if (confirm != true || !context.mounted) return;
+
+                await context.read<FishProvider>().deleteFish(widget.fish!.id!);
+
+                if (!context.mounted) return;
+                Navigator.pop(context); // back to list
+                Navigator.pop(context); // close form
+              },
+            ),
+        ],
+      ),
+      body: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ImagePickerWidget(
+                imagePath: _imagePath,
+                placeholder: 'Add Fish Photo',
+                onImageSelected: (path) => setState(() => _imagePath = path),
+              ),
+              const SizedBox(height: 24),
+
+              // ── Basic Details ──
+              TextFormField(
+                controller: _nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Fish Identifier / Name *',
+                  prefixIcon: Icon(Icons.badge_outlined),
+                ),
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? 'Name is required' : null,
+              ),
+              const SizedBox(height: 16),
+              
+              DropdownButtonFormField<String>(
+                value: _gender,
+                decoration: const InputDecoration(
+                  labelText: 'Gender *',
+                  prefixIcon: Icon(Icons.transgender),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'Male', child: Text('Male')),
+                  DropdownMenuItem(value: 'Female', child: Text('Female')),
+                ],
+                onChanged: (val) {
+                  if (val != null) setState(() => _gender = val);
+                },
+              ),
+              const SizedBox(height: 16),
+
+              DropdownButtonFormField<String?>(
+                value: _strainId,
+                decoration: const InputDecoration(
+                  labelText: 'Fish Strain (Optional)',
+                  prefixIcon: Icon(Icons.pets),
+                ),
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('None / Unknown')),
+                  ...strains.map((s) => DropdownMenuItem(
+                        value: s.id,
+                        child: Text(s.name),
+                      ))
+                ],
+                onChanged: (val) => setState(() => _strainId = val),
+              ),
+              const SizedBox(height: 16),
+
+              InkWell(
+                onTap: _pickDate,
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Birth Date (Age)',
+                    prefixIcon: Icon(Icons.cake_outlined),
+                  ),
+                  child: Text(
+                    _birthDate != null
+                        ? DateFormat('MMM d, yyyy').format(_birthDate!)
+                        : 'Select Date',
+                    style: TextStyle(
+                      color: _birthDate != null ? Colors.white : AppTheme.textMuted,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              TextFormField(
+                controller: _characteristicsCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Physical Characteristics',
+                  hintText: 'e.g. Extra large dorsal, strong color',
+                  prefixIcon: Icon(Icons.description_outlined),
+                  alignLabelWithHint: true,
+                ),
+                maxLines: 4,
+                minLines: 3,
+              ),
+              const SizedBox(height: 16),
+
+              // ── Origin Tracking ──
+              DropdownButtonFormField<String>(
+                value: _origin,
+                decoration: const InputDecoration(
+                  labelText: 'Fish Origin',
+                  prefixIcon: Icon(Icons.outbond),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'Bought', child: Text('Bought / External')),
+                  DropdownMenuItem(value: 'Bred', child: Text('Bred In-House')),
+                ],
+                onChanged: (val) {
+                  if (val != null) setState(() => _origin = val);
+                },
+              ),
+              if (_origin == 'Bred') ...[
+                const SizedBox(height: 16),
+                Consumer<FryProvider>(
+                  builder: (context, fryProv, _) {
+                    return DropdownButtonFormField<String?>(
+                      value: _sourceBatchId,
+                      decoration: const InputDecoration(
+                        labelText: 'Source Fry Batch (Optional)',
+                        prefixIcon: Icon(Icons.waves),
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: null, child: Text('Unknown Batch')),
+                        ...fryProv.batches.map((b) => DropdownMenuItem(
+                              value: b.id,
+                              child: Text('${b.maleName ?? "?"} × ${b.femaleName ?? "?"} (${DateFormat("MMM d, yyyy").format(b.birthDate)})'),
+                            ))
+                      ],
+                      onChanged: (val) => setState(() => _sourceBatchId = val),
+                    );
+                  },
+                ),
+              ],
+              const SizedBox(height: 32),
+
+              SizedBox(
+                height: 52,
+                child: ElevatedButton(
+                   onPressed: _saving ? null : _save,
+                   style: ElevatedButton.styleFrom(
+                     backgroundColor: _gender == 'Male' ? Colors.blue.withOpacity(0.8) : Colors.pink.withOpacity(0.8),
+                   ),
+                   child: _saving
+                       ? const SizedBox(
+                           height: 20,
+                           width: 20,
+                           child: CircularProgressIndicator(
+                             color: Colors.white,
+                             strokeWidth: 2,
+                           ),
+                         )
+                       : Text(_isEdit ? 'Update Fish' : 'Save Fish', 
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
