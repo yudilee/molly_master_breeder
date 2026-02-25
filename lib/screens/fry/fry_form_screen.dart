@@ -4,10 +4,16 @@ import 'package:intl/intl.dart';
 import '../../models/fry_batch.dart';
 import '../../providers/fry_provider.dart';
 import '../../providers/breeding_provider.dart';
+import '../../providers/tank_provider.dart';
+import '../tank/tank_form_screen.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/image_picker_widget.dart';
 import '../../widgets/help_dialog.dart';
 import '../../utils/help_content.dart';
+import '../../database/db_helper.dart';
+import '../../models/tank.dart';
+import '../../providers/task_provider.dart';
+import '../../models/task_reminder.dart';
 
 class FryFormScreen extends StatefulWidget {
   final FryBatch? batch; // null = create mode
@@ -24,6 +30,8 @@ class _FryFormScreenState extends State<FryFormScreen> {
   DateTime _birthDate = DateTime.now();
   late TextEditingController _countCtrl;
   String? _imagePath;
+  String? _tankId;
+  bool _scheduleReminder = true;
   bool _saving = false;
 
   bool get _isEdit => widget.batch != null;
@@ -37,6 +45,7 @@ class _FryFormScreenState extends State<FryFormScreen> {
     _countCtrl =
         TextEditingController(text: b?.initialCount.toString() ?? '');
     _imagePath = b?.imagePath;
+    _tankId = b?.tankId;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<BreedingProvider>().loadPairs();
@@ -83,16 +92,46 @@ class _FryFormScreenState extends State<FryFormScreen> {
       initialCount: int.tryParse(_countCtrl.text.trim()) ?? 0,
       imagePath: _imagePath,
       createdAt: widget.batch?.createdAt,
+      tankId: _tankId,
     );
 
     final provider = context.read<FryProvider>();
-    if (_isEdit) {
-      await provider.updateBatch(batch);
-    } else {
-      await provider.addBatch(batch);
-    }
+      if (widget.batch == null) {
+        final batchId = await provider.addBatch(batch);
+        if (_scheduleReminder) {
+          final task = TaskReminder(
+            title: 'Start feeding BBS: ${DateFormat('MMM dd').format(_birthDate)} Batch',
+            notes: 'Start baby brine shrimp feeding for this fry batch.',
+            dueDate: DateTime.now().add(const Duration(days: 2)),
+            sourceId: batchId,
+            createdAt: DateTime.now(),
+          );
+          await context.read<TaskProvider>().addTask(task);
+        }
+      } else {
+        await provider.updateBatch(batch);
+      }
 
     if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _autoGenerateTank() async {
+    final db = DBHelper();
+    final name = await db.generateTankName('Nursery');
+    final tank = Tank(
+      name: name,
+      type: 'Nursery',
+      createdAt: DateTime.now(),
+    );
+    if (!mounted) return;
+    final provider = context.read<TankProvider>();
+    await provider.addTank(tank);
+    // Find the newly added tank ID
+    final newTank = provider.tanks.firstWhere((t) => t.name == name);
+    setState(() => _tankId = newTank.id);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Created and assigned $name')),
+    );
   }
 
   @override
@@ -191,7 +230,17 @@ class _FryFormScreenState extends State<FryFormScreen> {
 
               // ── Birth Info ──
               _sectionLabel(context, 'Birth Information'),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
+              CheckboxListTile(
+                value: _scheduleReminder,
+                onChanged: (val) => setState(() => _scheduleReminder = val ?? false),
+                title: const Text('Auto-schedule "Start BBS Feeding"'),
+                subtitle: const Text('Adds a task to your schedule in 2 days'),
+                activeColor: AppTheme.accentCyan,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+              ),
+              const SizedBox(height: 32),
               GestureDetector(
                 onTap: _pickDate,
                 child: Container(
@@ -229,6 +278,54 @@ class _FryFormScreenState extends State<FryFormScreen> {
                   if (v == null || v.trim().isEmpty) return 'Required';
                   if (int.tryParse(v.trim()) == null) return 'Enter a number';
                   return null;
+                },
+              ),
+              const SizedBox(height: 24),
+              
+              // ── Tank Assignment ──
+              _sectionLabel(context, 'Location'),
+              const SizedBox(height: 12),
+              Consumer<TankProvider>(
+                builder: (context, tankProv, _) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String?>(
+                          value: _tankId,
+                          decoration: const InputDecoration(
+                            labelText: 'Assigned Tank *',
+                            prefixIcon: Icon(Icons.inventory_2_outlined),
+                          ),
+                          dropdownColor: AppTheme.cardDark,
+                          items: [
+                            ...tankProv.tanks.map((t) => DropdownMenuItem(
+                                  value: t.id,
+                                  child: Text('${t.name} (${t.type})'),
+                                ))
+                          ],
+                          validator: (v) => v == null ? 'Please assign a tank' : null,
+                          onChanged: (val) => setState(() => _tankId = val),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        onPressed: _autoGenerateTank,
+                        icon: const Icon(Icons.auto_awesome, color: AppTheme.accentCyan),
+                        tooltip: 'Auto-generate Tank',
+                      ),
+                      IconButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const TankFormScreen()),
+                          );
+                        },
+                        icon: const Icon(Icons.add_circle_outline, color: AppTheme.accentCyan),
+                        tooltip: 'Create New Tank',
+                      ),
+                    ],
+                  );
                 },
               ),
               const SizedBox(height: 32),

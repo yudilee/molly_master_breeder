@@ -9,6 +9,7 @@ class BreedingPair {
   final DateTime? startDate;
   final String? imagePath;
   final DateTime createdAt;
+  final String? tankId;
 
   // Joined fields (not stored)
   final String? strainName;
@@ -25,6 +26,7 @@ class BreedingPair {
     this.strainName,
     this.maleFish,
     this.femaleFishes,
+    this.tankId,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -37,6 +39,7 @@ class BreedingPair {
       'start_date': startDate?.toIso8601String(),
       'image_path': imagePath,
       'created_at': createdAt.toIso8601String(),
+      'tank_id': tankId,
     };
   }
 
@@ -56,6 +59,7 @@ class BreedingPair {
       createdAt: map['created_at'] != null
           ? DateTime.parse(map['created_at'] as String)
           : DateTime.now(),
+      tankId: map['tank_id'] as String?,
     );
   }
 
@@ -69,6 +73,7 @@ class BreedingPair {
     String? strainName,
     BreederFish? maleFish,
     List<BreederFish>? femaleFishes,
+    String? tankId,
     DateTime? createdAt,
   }) {
     return BreedingPair(
@@ -81,6 +86,7 @@ class BreedingPair {
       strainName: strainName ?? this.strainName,
       maleFish: maleFish ?? this.maleFish,
       femaleFishes: femaleFishes ?? this.femaleFishes,
+      tankId: tankId ?? this.tankId,
       createdAt: createdAt ?? this.createdAt,
     );
   }

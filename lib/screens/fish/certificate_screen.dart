@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../../models/ancestry_node.dart';
+import '../../providers/config_provider.dart';
 import '../../utils/pdf_generator.dart';
+import 'package:provider/provider.dart';
 import '../../theme/app_theme.dart';
 
 class CertificateScreen extends StatelessWidget {
@@ -20,8 +22,13 @@ class CertificateScreen extends StatelessWidget {
       ),
       body: PdfPreview(
         build: (format) async {
+          final config = context.read<ConfigProvider>();
           try {
-            return await PdfGenerator.generateCertificate(fish);
+            return await PdfGenerator.generateCertificate(
+              fish,
+              farmName: config.farmName,
+              farmLogoPath: config.farmLogoPath,
+            );
           } catch (e, stackTrace) {
             debugPrint('Error generating PDF: $e\n$stackTrace');
             rethrow;

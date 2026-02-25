@@ -9,6 +9,7 @@ import '../../models/fry_batch.dart';
 import '../../providers/sales_provider.dart';
 import '../../providers/fish_provider.dart';
 import '../../providers/fry_provider.dart';
+import '../../providers/config_provider.dart';
 
 class SaleFormScreen extends StatefulWidget {
   final dynamic initialItem;
@@ -260,7 +261,19 @@ class _SaleFormScreenState extends State<SaleFormScreen> {
             controller: _priceController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: AppTheme.inputDecoration('Price per unit').copyWith(
-              prefixIcon: const Icon(Icons.attach_money),
+              prefixIcon: Consumer<ConfigProvider>(
+                builder: (context, config, _) => Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(
+                    config.currencySymbol,
+                    style: const TextStyle(
+                      color: AppTheme.accentCyan,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
+                  ),
+                ),
+              ),
             ),
             validator: (val) => val == null || val.isEmpty ? 'Required' : null,
           ),

@@ -13,6 +13,10 @@ class FryProvider extends ChangeNotifier {
   List<WeeklyUpdate> get updates => _updates;
   bool get isLoading => _isLoading;
 
+  int get totalActiveFry {
+    return _batches.fold(0, (sum, batch) => sum + batch.count);
+  }
+
   Future<void> loadBatches() async {
     _isLoading = true;
     notifyListeners();

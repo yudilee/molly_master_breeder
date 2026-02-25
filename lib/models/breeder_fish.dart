@@ -12,6 +12,9 @@ class BreederFish {
   final String origin; // 'Bought' or 'Bred'
   final String? sourceBatchId; // Optional: Link to a FryBatch if 'Bred'
   final String status; // 'Active', 'Sold', 'Deceased', 'Culled'
+  final String? tankId;
+  final bool isBulk;
+  final int quantity;
 
   // UI Helper property
   String? strainName; // Populated via SQL JOIN or Provider
@@ -33,6 +36,9 @@ class BreederFish {
     this.sourceBatchName,
     this.parentMaleName,
     this.status = 'Active',
+    this.tankId,
+    this.isBulk = false,
+    this.quantity = 1,
   }) : createdAt = createdAt ?? DateTime.now();
 
   Map<String, dynamic> toMap() {
@@ -48,6 +54,9 @@ class BreederFish {
       'origin': origin,
       'source_batch_id': sourceBatchId,
       'status': status,
+      'tank_id': tankId,
+      'is_bulk': isBulk ? 1 : 0,
+      'quantity': quantity,
     };
   }
 
@@ -69,6 +78,9 @@ class BreederFish {
       sourceBatchName: map['source_batch_name'], // from JOIN
       parentMaleName: map['parent_male_name'], // from JOIN
       status: map['status'] ?? 'Active',
+      tankId: map['tank_id'],
+      isBulk: map['is_bulk'] == 1,
+      quantity: map['quantity'] ?? 1,
     );
   }
 
@@ -87,6 +99,9 @@ class BreederFish {
     String? parentMaleName,
     DateTime? createdAt,
     String? status,
+    String? tankId,
+    bool? isBulk,
+    int? quantity,
   }) {
     return BreederFish(
       id: id ?? this.id,
@@ -104,6 +119,9 @@ class BreederFish {
       parentMaleName: parentMaleName ?? this.parentMaleName,
       createdAt: createdAt ?? this.createdAt,
       status: status ?? this.status,
+      tankId: tankId ?? this.tankId,
+      isBulk: isBulk ?? this.isBulk,
+      quantity: quantity ?? this.quantity,
     );
   }
 }

@@ -2,13 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../models/breeding_pair.dart';
+import '../../models/breeder_fish.dart';
+import '../../models/strain.dart';
 import '../../providers/breeding_provider.dart';
 import '../../providers/strain_provider.dart';
 import '../../providers/fish_provider.dart';
+import '../../providers/tank_provider.dart';
+import '../tank/tank_form_screen.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/image_picker_widget.dart';
+import '../../widgets/genetic_prediction_dialog.dart';
 import '../../widgets/help_dialog.dart';
 import '../../utils/help_content.dart';
+import '../../database/db_helper.dart';
+import '../../models/tank.dart';
+import '../../providers/task_provider.dart';
+import '../../models/task_reminder.dart';
 
 class BreedingFormScreen extends StatefulWidget {
   final BreedingPair? pair;
@@ -26,8 +35,10 @@ class _BreedingFormScreenState extends State<BreedingFormScreen> {
   String? _maleFishId;
   List<String?> _femaleFishIds = [null]; // Start with 1 empty slot
   
-  DateTime? _startDate;
+  DateTime _pairDate = DateTime.now();
   String? _imagePath;
+  String? _tankId;
+  bool _scheduleReminder = true;
   bool _saving = false;
 
   bool get _isEdit => widget.pair != null;
@@ -42,8 +53,9 @@ class _BreedingFormScreenState extends State<BreedingFormScreen> {
       if (p.femaleFishIds.isNotEmpty) {
         _femaleFishIds = List<String?>.from(p.femaleFishIds);
       }
-      _startDate = p.startDate;
+      _pairDate = p.startDate ?? DateTime.now();
       _imagePath = p.imagePath;
+      _tankId = p.tankId;
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -55,7 +67,7 @@ class _BreedingFormScreenState extends State<BreedingFormScreen> {
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _startDate ?? DateTime.now(),
+      initialDate: _pairDate,
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 365)),
       builder: (context, child) {
@@ -71,7 +83,7 @@ class _BreedingFormScreenState extends State<BreedingFormScreen> {
       },
     );
     if (picked != null) {
-      setState(() => _startDate = picked);
+      setState(() => _pairDate = picked);
     }
   }
 
@@ -94,19 +106,88 @@ class _BreedingFormScreenState extends State<BreedingFormScreen> {
       strainId: _selectedStrainId,
       maleFishId: _maleFishId!, // Validated by form
       femaleFishIds: cleanFemaleIds,
-      startDate: _startDate,
+      startDate: _pairDate,
       imagePath: _imagePath,
       createdAt: widget.pair?.createdAt,
+      tankId: _tankId,
     );
 
     final provider = context.read<BreedingProvider>();
-    if (_isEdit) {
-      await provider.updatePair(pair);
+    if (!_isEdit) {
+      final pairId = await provider.addPair(pair);
+      if (_scheduleReminder) {
+        final allFishes = context.read<FishProvider>().fishes;
+        final maleFish = allFishes.firstWhere((f) => f.id == _maleFishId);
+        final task = TaskReminder(
+          title: 'Separate Breeding Pair: ${maleFish.name} + ...',
+          notes: 'Check if female is pregnant or if pairing was successful.',
+          dueDate: DateTime.now().add(const Duration(days: 14)),
+          sourceId: pairId,
+          createdAt: DateTime.now(),
+        );
+        await context.read<TaskProvider>().addTask(task);
+      }
     } else {
-      await provider.addPair(pair);
+      await provider.updatePair(pair);
     }
 
     if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _autoGenerateTank() async {
+    final db = DBHelper();
+    final name = await db.generateTankName('Breeding');
+    final tank = Tank(
+      name: name,
+      type: 'Breeding',
+      createdAt: DateTime.now(),
+    );
+    if (!mounted) return;
+    final provider = context.read<TankProvider>();
+    await provider.addTank(tank);
+    // Find the newly added tank ID
+    final newTank = provider.tanks.firstWhere((t) => t.name == name);
+    setState(() => _tankId = newTank.id);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Created and assigned $name')),
+    );
+  }
+
+  void _showGeneticPrediction() {
+    if (_maleFishId == null || _femaleFishIds.isEmpty || _femaleFishIds.first == null) return;
+
+    final fishProv = context.read<FishProvider>();
+    final strainProv = context.read<StrainProvider>();
+
+    final maleMatch = fishProv.fishes.where((f) => f.id == _maleFishId);
+    final male = maleMatch.isNotEmpty ? maleMatch.first : null;
+
+    final femaleMatch = fishProv.fishes.where((f) => f.id == _femaleFishIds.first);
+    final female = femaleMatch.isNotEmpty ? femaleMatch.first : null;
+
+    if (male == null || female == null || male.strainId == null || female.strainId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Both fish must have a documented Strain to predict traits.')),
+      );
+      return;
+    }
+
+    final maleStrain = strainProv.getStrainById(male.strainId!);
+    final femaleStrain = strainProv.getStrainById(female.strainId!);
+
+    if (maleStrain == null || femaleStrain == null) {
+      return;
+    }
+
+    showDialog(
+      context: context,
+      builder: (ctx) => GeneticPredictionDialog(
+        maleFish: male,
+        femaleFish: female,
+        maleStrain: maleStrain,
+        femaleStrain: femaleStrain,
+      ),
+    );
   }
 
   @override
@@ -276,6 +357,23 @@ class _BreedingFormScreenState extends State<BreedingFormScreen> {
                   ),
                 );
               }),
+              
+              if (_maleFishId != null && _femaleFishIds.isNotEmpty && _femaleFishIds.first != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8.0, bottom: 4.0),
+                  child: ElevatedButton.icon(
+                    onPressed: _showGeneticPrediction,
+                    icon: const Icon(Icons.auto_awesome),
+                    label: const Text('Predict Offspring Traits'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.accentCyan.withOpacity(0.2),
+                      foregroundColor: AppTheme.accentCyan,
+                      elevation: 0,
+                      side: const BorderSide(color: AppTheme.accentCyan),
+                    ),
+                  ),
+                ),
+
               const SizedBox(height: 12),
 
               // ── Breeding Date ──
@@ -298,11 +396,11 @@ class _BreedingFormScreenState extends State<BreedingFormScreen> {
                           color: AppTheme.textMuted),
                       const SizedBox(width: 12),
                       Text(
-                        _startDate != null
-                            ? dateFormat.format(_startDate!)
+                        _pairDate != null
+                            ? dateFormat.format(_pairDate!)
                             : 'Select Start Date',
                         style: TextStyle(
-                          color: _startDate != null
+                          color: _pairDate != null
                               ? AppTheme.textPrimary
                               : AppTheme.textMuted,
                         ),
@@ -310,6 +408,64 @@ class _BreedingFormScreenState extends State<BreedingFormScreen> {
                     ],
                   ),
                 ),
+              ),
+              const SizedBox(height: 16),
+              
+              // ── Tank Assignment ──
+              _sectionLabel(context, 'Location'),
+              const SizedBox(height: 12),
+              Consumer<TankProvider>(
+                builder: (context, tankProv, _) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String?>(
+                          value: _tankId,
+                          decoration: const InputDecoration(
+                            labelText: 'Assigned Tank *',
+                            prefixIcon: Icon(Icons.inventory_2_outlined),
+                          ),
+                          dropdownColor: AppTheme.cardDark,
+                          items: [
+                            ...tankProv.tanks.map((t) => DropdownMenuItem(
+                                  value: t.id,
+                                  child: Text('${t.name} (${t.type})'),
+                                ))
+                          ],
+                          validator: (v) => v == null ? 'Please assign a tank' : null,
+                          onChanged: (val) => setState(() => _tankId = val),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        onPressed: _autoGenerateTank,
+                        icon: const Icon(Icons.auto_awesome, color: AppTheme.accentCyan),
+                        tooltip: 'Auto-generate Tank',
+                      ),
+                      IconButton(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const TankFormScreen()),
+                          );
+                        },
+                        icon: const Icon(Icons.add_circle_outline, color: AppTheme.accentCyan),
+                        tooltip: 'Create New Tank',
+                      ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              CheckboxListTile(
+                value: _scheduleReminder,
+                onChanged: (val) => setState(() => _scheduleReminder = val ?? false),
+                title: const Text('Auto-schedule "Separate Pair" reminder'),
+                subtitle: const Text('Adds a task to your schedule in 14 days'),
+                activeColor: AppTheme.accentCyan,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
               ),
               const SizedBox(height: 32),
 

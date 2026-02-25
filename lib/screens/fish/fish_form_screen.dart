@@ -4,16 +4,21 @@ import '../../models/breeder_fish.dart';
 import '../../providers/fish_provider.dart';
 import '../../providers/strain_provider.dart';
 import '../../providers/fry_provider.dart';
+import '../../providers/tank_provider.dart';
+import '../tank/tank_form_screen.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/image_picker_widget.dart';
 import 'package:intl/intl.dart';
+import '../../database/db_helper.dart';
+import '../../models/tank.dart';
 import '../../widgets/help_dialog.dart';
 import '../../utils/help_content.dart';
 
 class FishFormScreen extends StatefulWidget {
   final BreederFish? fish;
+  final BreederFish? initialBulkSource;
 
-  const FishFormScreen({super.key, this.fish});
+  const FishFormScreen({super.key, this.fish, this.initialBulkSource});
 
   @override
   State<FishFormScreen> createState() => _FishFormScreenState();
@@ -29,7 +34,10 @@ class _FishFormScreenState extends State<FishFormScreen> {
   DateTime? _birthDate;
   String _origin = 'Bought';
   String? _sourceBatchId;
+  String? _tankId;
   bool _saving = false;
+  bool _isBulk = false;
+  late TextEditingController _quantityCtrl;
 
   bool get _isEdit => widget.fish != null;
 
@@ -47,6 +55,20 @@ class _FishFormScreenState extends State<FishFormScreen> {
       _birthDate = f.birthDate;
       _origin = f.origin;
       _sourceBatchId = f.sourceBatchId;
+      _tankId = f.tankId;
+      _isBulk = f.isBulk;
+      _quantityCtrl = TextEditingController(text: f.quantity.toString());
+    } else if (widget.initialBulkSource != null) {
+      final b = widget.initialBulkSource!;
+      _strainId = b.strainId;
+      _birthDate = b.birthDate;
+      _origin = b.origin;
+      _sourceBatchId = b.sourceBatchId;
+      _tankId = b.tankId;
+      _isBulk = false; 
+      _quantityCtrl = TextEditingController(text: '1');
+    } else {
+      _quantityCtrl = TextEditingController(text: '1');
     }
     
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -58,6 +80,7 @@ class _FishFormScreenState extends State<FishFormScreen> {
   void dispose() {
     _nameCtrl.dispose();
     _characteristicsCtrl.dispose();
+    _quantityCtrl.dispose();
     super.dispose();
   }
 
@@ -101,22 +124,45 @@ class _FishFormScreenState extends State<FishFormScreen> {
       origin: _origin,
       sourceBatchId: _origin == 'Bred' ? _sourceBatchId : null,
       createdAt: widget.fish?.createdAt,
+      tankId: _tankId,
+      isBulk: _isBulk,
+      quantity: _isBulk ? (int.tryParse(_quantityCtrl.text.trim()) ?? 1) : 1,
     );
 
     final provider = context.read<FishProvider>();
     if (_isEdit) {
       await provider.updateFish(fish);
+    } else if (widget.initialBulkSource != null) {
+      await provider.extractFishFromBulk(widget.initialBulkSource!.id!, fish);
     } else {
       await provider.addFish(fish);
     }
 
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _autoGenerateTank() async {
+    final db = DBHelper();
+    final name = await db.generateTankName('Grow-out');
+    final tank = Tank(
+      name: name,
+      type: 'Grow-out',
+      createdAt: DateTime.now(),
+    );
     if (!mounted) return;
-    Navigator.pop(context);
+    final provider = context.read<TankProvider>();
+    await provider.addTank(tank);
+    final newTank = provider.tanks.firstWhere((t) => t.name == name);
+    setState(() => _tankId = newTank.id);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Created and assigned $name')),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final strains = context.watch<StrainProvider>().strains;
+    final tanks = context.watch<TankProvider>().tanks;
 
     return Scaffold(
       appBar: AppBar(
@@ -188,6 +234,41 @@ class _FishFormScreenState extends State<FishFormScreen> {
                     v == null || v.trim().isEmpty ? 'Name is required' : null,
               ),
               const SizedBox(height: 16),
+
+              if (!_isEdit) ...[
+                 SwitchListTile(
+                  title: const Text('Bulk Entry'),
+                  subtitle: const Text('Register multiple fish together'),
+                  value: _isBulk,
+                  onChanged: (val) {
+                    setState(() {
+                      _isBulk = val;
+                      if (!val) _quantityCtrl.text = '1';
+                      if (val) _gender = 'Mixed';
+                    });
+                  },
+                  activeColor: AppTheme.accentCyan,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                if (_isBulk) ...[
+                  TextFormField(
+                    controller: _quantityCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Total Quantity *',
+                      prefixIcon: Icon(Icons.numbers),
+                    ),
+                    validator: (v) {
+                      if (!_isBulk) return null;
+                      if (v == null || v.isEmpty) return 'Required';
+                      final num = int.tryParse(v);
+                      if (num == null || num < 1) return 'Must be >= 1';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ],
               
               DropdownButtonFormField<String>(
                 value: _gender,
@@ -195,9 +276,10 @@ class _FishFormScreenState extends State<FishFormScreen> {
                   labelText: 'Gender *',
                   prefixIcon: Icon(Icons.transgender),
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'Male', child: Text('Male')),
-                  DropdownMenuItem(value: 'Female', child: Text('Female')),
+                items: [
+                  const DropdownMenuItem(value: 'Male', child: Text('Male')),
+                  const DropdownMenuItem(value: 'Female', child: Text('Female')),
+                  if (_isBulk) const DropdownMenuItem(value: 'Mixed', child: Text('Mixed')),
                 ],
                 onChanged: (val) {
                   if (val != null) setState(() => _gender = val);
@@ -251,6 +333,48 @@ class _FishFormScreenState extends State<FishFormScreen> {
                 ),
                 maxLines: 4,
                 minLines: 3,
+              ),
+              const SizedBox(height: 16),
+              
+              // ── Tank Assignment ──
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String?>(
+                      value: _tankId,
+                      decoration: const InputDecoration(
+                        labelText: 'Assigned Tank *',
+                        prefixIcon: Icon(Icons.inventory_2_outlined),
+                      ),
+                      dropdownColor: AppTheme.cardDark,
+                      items: [
+                        ...tanks.map((t) => DropdownMenuItem(
+                              value: t.id,
+                              child: Text('${t.name} (${t.type})'),
+                            ))
+                      ],
+                      validator: (v) => v == null ? 'Please assign a tank' : null,
+                      onChanged: (val) => setState(() => _tankId = val),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: _autoGenerateTank,
+                    icon: const Icon(Icons.auto_awesome, color: AppTheme.accentCyan),
+                    tooltip: 'Auto-generate Tank',
+                  ),
+                  IconButton(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const TankFormScreen()),
+                      );
+                    },
+                    icon: const Icon(Icons.add_circle_outline, color: AppTheme.accentCyan),
+                    tooltip: 'Create New Tank',
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
 

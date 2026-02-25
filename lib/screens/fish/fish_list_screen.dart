@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import '../../providers/fish_provider.dart';
 import '../../theme/app_theme.dart';
 import 'fish_form_screen.dart';
-import 'fish_pedigree_screen.dart';
+import 'fish_detail_screen.dart';
 import '../sales/sale_form_screen.dart';
 
 class FishListScreen extends StatefulWidget {
@@ -86,11 +86,23 @@ class _FishListScreenState extends State<FishListScreen> {
                   ),
                   title: Row(
                     children: [
-                      Text(
-                        fish.name,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      Expanded(
+                        child: Text(
+                          fish.isBulk ? '[Bulk] ${fish.name}' : fish.name,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
+                      if (fish.isBulk)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Text(
+                            '(Qty: ${fish.quantity})',
+                            style: const TextStyle(fontSize: 12, color: AppTheme.warningAmber),
+                          ),
+                        ),
                       const SizedBox(width: 8),
+                      if (!fish.isBulk)
                       Icon(
                         fish.gender == 'Male' ? Icons.male : Icons.female,
                         color: fish.gender == 'Male' ? Colors.blue : Colors.pink,
@@ -167,20 +179,7 @@ class _FishListScreenState extends State<FishListScreen> {
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (fish.origin == 'Bred')
-                        IconButton(
-                          icon: const Icon(Icons.account_tree, color: AppTheme.accentCyan),
-                          tooltip: 'View Pedigree',
-                          onPressed: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => FishPedigreeScreen(fish: fish),
-                              ),
-                            );
-                          },
-                        ),
-                      if (fish.status == 'Active')
+                      if (fish.status == 'Active' && !fish.isBulk)
                         IconButton(
                           icon: const Icon(Icons.point_of_sale, color: AppTheme.accentCyan),
                           tooltip: 'Sell Fish',
@@ -200,7 +199,7 @@ class _FishListScreenState extends State<FishListScreen> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => FishFormScreen(fish: fish),
+                        builder: (_) => FishDetailScreen(fish: fish),
                       ),
                     );
                   },

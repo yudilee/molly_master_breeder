@@ -7,12 +7,25 @@ import 'package:intl/intl.dart';
 import '../models/ancestry_node.dart';
 
 class PdfGenerator {
-  static Future<Uint8List> generateCertificate(AncestryNode fish) async {
+  static Future<Uint8List> generateCertificate(AncestryNode fish, {String? farmName, String? farmLogoPath}) async {
     final pdf = pw.Document();
 
-    final logoImage = await imageFromAssetBundle('assets/logo.png');
+    pw.ImageProvider logoImage;
+    if (farmLogoPath != null && farmLogoPath.isNotEmpty) {
+      final logoFile = File(farmLogoPath);
+      if (await logoFile.exists()) {
+        final bytes = await logoFile.readAsBytes();
+        logoImage = pw.MemoryImage(bytes);
+      } else {
+        logoImage = await imageFromAssetBundle('assets/logo.png');
+      }
+    } else {
+      logoImage = await imageFromAssetBundle('assets/logo.png');
+    }
+    
     final font = pw.Font.helvetica();
     final fontBold = pw.Font.helveticaBold();
+    final headerTitle = (farmName != null && farmName.isNotEmpty) ? farmName.toUpperCase() : 'MOLLY MASTER BREEDER';
     
     // Load fish image if available
     pw.ImageProvider? fishImage;
@@ -43,7 +56,7 @@ class PdfGenerator {
                     pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.end,
                       children: [
-                        pw.Text('MOLLY MASTER BREEDER',
+                        pw.Text(headerTitle,
                             style: pw.TextStyle(
                                 font: fontBold,
                                 fontSize: 24,

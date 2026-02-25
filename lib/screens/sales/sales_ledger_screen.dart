@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../theme/app_theme.dart';
 import '../../providers/sales_provider.dart';
+import '../../providers/config_provider.dart';
 import '../../models/sale_record.dart';
 import 'sale_form_screen.dart';
 
@@ -45,7 +46,7 @@ class _SalesLedgerScreenState extends State<SalesLedgerScreen> {
 
           return Column(
             children: [
-              _buildSummaryHeader(provider.totalRevenue),
+              _buildSummaryHeader(context, provider.totalRevenue),
               Expanded(
                 child: ListView.builder(
                   padding: const EdgeInsets.all(16),
@@ -74,7 +75,8 @@ class _SalesLedgerScreenState extends State<SalesLedgerScreen> {
     );
   }
 
-  Widget _buildSummaryHeader(double total) {
+  Widget _buildSummaryHeader(BuildContext context, double total) {
+    final symbol = context.watch<ConfigProvider>().currencySymbol;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(24),
@@ -93,7 +95,7 @@ class _SalesLedgerScreenState extends State<SalesLedgerScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            '\$${total.toStringAsFixed(2)}',
+            '$symbol${total.toStringAsFixed(2)}',
             style: const TextStyle(
               color: AppTheme.accentCyan,
               fontSize: 32,
@@ -106,6 +108,7 @@ class _SalesLedgerScreenState extends State<SalesLedgerScreen> {
   }
 
   Widget _buildSaleCard(SaleRecord sale) {
+    final symbol = context.watch<ConfigProvider>().currencySymbol;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       color: AppTheme.cardDark,
@@ -126,7 +129,7 @@ class _SalesLedgerScreenState extends State<SalesLedgerScreen> {
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${sale.quantity} x \$${sale.price.toStringAsFixed(2)}'),
+            Text('${sale.quantity} x $symbol${sale.price.toStringAsFixed(2)}'),
             Text(
               DateFormat('MMM dd, yyyy').format(sale.saleDate),
               style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
@@ -134,7 +137,7 @@ class _SalesLedgerScreenState extends State<SalesLedgerScreen> {
           ],
         ),
         trailing: Text(
-          '\$${(sale.price * sale.quantity).toStringAsFixed(2)}',
+          '$symbol${(sale.price * sale.quantity).toStringAsFixed(2)}',
           style: const TextStyle(
             color: AppTheme.accentCyan,
             fontWeight: FontWeight.bold,

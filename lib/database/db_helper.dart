@@ -9,6 +9,7 @@ import '../models/fry_batch.dart';
 import '../models/weekly_update.dart';
 import '../models/breeder_fish.dart';
 import '../models/ancestry_node.dart';
+import '../models/mortality_log.dart';
 
 class DBHelper {
   static final DBHelper _instance = DBHelper._internal();
@@ -30,7 +31,7 @@ class DBHelper {
 
     return await openDatabase(
       path,
-      version: 6,
+      version: 14, // Incremented version to 14
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -38,7 +39,6 @@ class DBHelper {
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
-      // Clear data to enforce the new structural relationships for fish picking
       await db.execute('DROP TABLE IF EXISTS weekly_updates');
       await db.execute('DROP TABLE IF EXISTS fry_batches');
       await db.execute('DROP TABLE IF EXISTS breeding_pairs');
@@ -46,7 +46,6 @@ class DBHelper {
       await _onCreate(db, newVersion);
     }
     if (oldVersion < 3) {
-      // Add origin tracking columns
       await db.execute("ALTER TABLE breeder_fishes ADD COLUMN origin TEXT DEFAULT 'Bought'");
       await db.execute("ALTER TABLE breeder_fishes ADD COLUMN source_batch_id TEXT");
     }
@@ -86,9 +85,106 @@ class DBHelper {
       await db.execute("ALTER TABLE water_logs ADD COLUMN tank_id TEXT");
       await db.execute("ALTER TABLE water_logs ADD COLUMN tank_type TEXT DEFAULT 'General'");
     }
+    if (oldVersion < 7) {
+      await db.execute('''
+        CREATE TABLE app_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )
+      ''');
+    }
+    if (oldVersion < 8) {
+      await db.execute('''
+        CREATE TABLE tanks (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL,
+          location TEXT,
+          capacity REAL,
+          notes TEXT,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute("ALTER TABLE breeder_fishes ADD COLUMN tank_id TEXT");
+      await db.execute("ALTER TABLE breeding_pairs ADD COLUMN tank_id TEXT");
+      await db.execute("ALTER TABLE fry_batches ADD COLUMN tank_id TEXT");
+    }
+    if (oldVersion < 9) {
+      await db.execute("ALTER TABLE tanks ADD COLUMN image_path TEXT");
+    }
+    if (oldVersion < 10) {
+      await _createTasksTable(db);
+    }
+    if (oldVersion < 11) {
+      await db.execute("ALTER TABLE fry_batches ADD COLUMN count INTEGER DEFAULT 0");
+      await db.execute("ALTER TABLE fry_batches ADD COLUMN strain_id TEXT");
+    }
+    if (oldVersion < 12) {
+      await db.execute("ALTER TABLE breeder_fishes ADD COLUMN is_bulk INTEGER DEFAULT 0");
+      await db.execute("ALTER TABLE breeder_fishes ADD COLUMN quantity INTEGER DEFAULT 1");
+      await _createMortalityLogsTable(db);
+    }
+    if (oldVersion < 13) {
+      await _createTreatmentLogsTable(db);
+    }
+    if (oldVersion < 14) { // Migration for version 14
+      await db.execute('''
+        CREATE TABLE inventory (
+          id TEXT PRIMARY KEY,
+          item_name TEXT NOT NULL,
+          type TEXT NOT NULL,
+          total_quantity REAL NOT NULL,
+          current_quantity REAL NOT NULL,
+          unit TEXT NOT NULL,
+          daily_consumption_rate REAL NOT NULL,
+          last_updated TEXT NOT NULL,
+          notes TEXT
+        )
+      ''');
+    }
+  }
+
+  Future<void> _createMortalityLogsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE mortality_logs (
+        id TEXT PRIMARY KEY,
+        fish_id TEXT NOT NULL,
+        log_date TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (fish_id) REFERENCES breeder_fishes (id) ON DELETE CASCADE
+      )
+    ''');
+  }
+
+  Future<void> _createTreatmentLogsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE treatment_logs (
+        id TEXT PRIMARY KEY,
+        tank_id TEXT,
+        fish_id TEXT,
+        disease_name TEXT NOT NULL,
+        medication TEXT NOT NULL,
+        dosage TEXT NOT NULL,
+        start_date TEXT NOT NULL,
+        end_date TEXT,
+        status TEXT NOT NULL,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (tank_id) REFERENCES tanks (id) ON DELETE CASCADE,
+        FOREIGN KEY (fish_id) REFERENCES breeder_fishes (id) ON DELETE CASCADE
+      )
+    ''');
   }
 
   Future<void> _onCreate(Database db, int version) async {
+    await db.execute('''
+      CREATE TABLE app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    ''');
     await db.execute('''
       CREATE TABLE strains (
         id TEXT PRIMARY KEY,
@@ -117,10 +213,17 @@ class DBHelper {
         origin TEXT DEFAULT 'Bought',
         source_batch_id TEXT,
         status TEXT DEFAULT 'Active',
+        tank_id TEXT,
+        is_bulk INTEGER DEFAULT 0,
+        quantity INTEGER DEFAULT 1,
         FOREIGN KEY (strain_id) REFERENCES strains (id) ON DELETE SET NULL,
-        FOREIGN KEY (source_batch_id) REFERENCES fry_batches (id) ON DELETE SET NULL
+        FOREIGN KEY (source_batch_id) REFERENCES fry_batches (id) ON DELETE SET NULL,
+        FOREIGN KEY (tank_id) REFERENCES tanks (id) ON DELETE SET NULL
       )
     ''');
+
+    await _createMortalityLogsTable(db);
+    await _createTreatmentLogsTable(db);
 
     await db.execute('''
       CREATE TABLE breeding_pairs (
@@ -131,8 +234,10 @@ class DBHelper {
         start_date TEXT,
         image_path TEXT,
         created_at TEXT NOT NULL,
+        tank_id TEXT,
         FOREIGN KEY (strain_id) REFERENCES strains (id) ON DELETE SET NULL,
-        FOREIGN KEY (male_fish_id) REFERENCES breeder_fishes (id) ON DELETE CASCADE
+        FOREIGN KEY (male_fish_id) REFERENCES breeder_fishes (id) ON DELETE CASCADE,
+        FOREIGN KEY (tank_id) REFERENCES tanks (id) ON DELETE SET NULL
       )
     ''');
 
@@ -142,9 +247,14 @@ class DBHelper {
         breeding_pair_id TEXT,
         birth_date TEXT NOT NULL,
         initial_count INTEGER NOT NULL DEFAULT 0,
+        count INTEGER DEFAULT 0,
         image_path TEXT,
         created_at TEXT NOT NULL,
-        FOREIGN KEY (breeding_pair_id) REFERENCES breeding_pairs (id) ON DELETE SET NULL
+        tank_id TEXT,
+        strain_id TEXT,
+        FOREIGN KEY (breeding_pair_id) REFERENCES breeding_pairs (id) ON DELETE SET NULL,
+        FOREIGN KEY (tank_id) REFERENCES tanks (id) ON DELETE SET NULL,
+        FOREIGN KEY (strain_id) REFERENCES strains (id) ON DELETE SET NULL
       )
     ''');
 
@@ -191,6 +301,45 @@ class DBHelper {
         notes TEXT,
         tank_id TEXT,
         tank_type TEXT DEFAULT 'General',
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE tanks (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL,
+        location TEXT,
+        capacity REAL,
+        notes TEXT,
+        image_path TEXT,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await _createTasksTable(db);
+  }
+
+  Future<String> generateTankName(String type) async {
+    final db = await database;
+    final maps = await db.query(
+      'tanks',
+      where: 'type = ?',
+      whereArgs: [type],
+    );
+    final count = maps.length + 1;
+    return '$type Tank $count';
+  }
+
+  Future<void> _createTasksTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        notes TEXT,
+        due_date TEXT NOT NULL,
+        is_completed INTEGER NOT NULL DEFAULT 0,
+        source_id TEXT,
         created_at TEXT NOT NULL
       )
     ''');
@@ -290,10 +439,82 @@ class DBHelper {
     await db.delete('breeder_fishes', where: 'id = ?', whereArgs: [id]);
   }
 
+  // --- Treatment Logs ---
+
+  Future<List<Map<String, dynamic>>> getTreatmentLogs() async {
+    final db = await database;
+    return await db.query('treatment_logs', orderBy: 'start_date DESC');
+  }
+
+  Future<List<Map<String, dynamic>>> getTreatmentLogsByTank(String tankId) async {
+    final db = await database;
+    return await db.query('treatment_logs',
+        where: 'tank_id = ?', whereArgs: [tankId], orderBy: 'start_date DESC');
+  }
+
+  Future<List<Map<String, dynamic>>> getTreatmentLogsByFish(String fishId) async {
+    final db = await database;
+    return await db.query('treatment_logs',
+        where: 'fish_id = ?', whereArgs: [fishId], orderBy: 'start_date DESC');
+  }
+
+  Future<String> insertTreatmentLog(Map<String, dynamic> row) async {
+    final db = await database;
+    final rowWithId = {...row};
+    if (rowWithId['id'] == null) {
+      rowWithId['id'] = _uuid.v4();
+    }
+    await db.insert('treatment_logs', rowWithId);
+    return rowWithId['id'];
+  }
+
+  Future<void> updateTreatmentLog(Map<String, dynamic> row) async {
+    final db = await database;
+    await db.update(
+      'treatment_logs',
+      row,
+      where: 'id = ?',
+      whereArgs: [row['id']],
+    );
+  }
+
+  Future<void> deleteTreatmentLog(String id) async {
+    final db = await database;
+    await db.delete('treatment_logs', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // --- End ---
+
+  // --- Mortality Log Operations ---
+
+  Future<String> insertMortalityLog(MortalityLog log) async {
+    final db = await database;
+    final id = log.id ?? _uuid.v4();
+    final data = log.toMap();
+    data['id'] = id;
+    await db.insert('mortality_logs', data);
+    return id;
+  }
+
+  Future<List<MortalityLog>> getMortalityLogs(String fishId) async {
+    final db = await database;
+    final maps = await db.query(
+      'mortality_logs',
+      where: 'fish_id = ?',
+      whereArgs: [fishId],
+      orderBy: 'log_date DESC',
+    );
+    return maps.map((m) => MortalityLog.fromMap(m)).toList();
+  }
+
+  Future<void> deleteMortalityLog(String id) async {
+    final db = await database;
+    await db.delete('mortality_logs', where: 'id = ?', whereArgs: [id]);
+  }
+
   Future<AncestryNode?> getFishAncestry(String fishId) async {
     final db = await database;
 
-    // 1. Get current fish
     final fishMaps = await db.query('breeder_fishes', where: 'id = ?', whereArgs: [fishId]);
     if (fishMaps.isEmpty) return null;
 
@@ -307,7 +528,6 @@ class DBHelper {
     );
 
     if (node.origin == 'Bred' && fishMap['source_batch_id'] != null) {
-      // 2. Find parents from fry batch
       final batchMaps = await db.query('fry_batches', where: 'id = ?', whereArgs: [fishMap['source_batch_id']]);
       if (batchMaps.isNotEmpty) {
         final pairId = batchMaps.first['breeding_pair_id'];
@@ -316,16 +536,13 @@ class DBHelper {
           if (pairMaps.isNotEmpty) {
             final pairMap = pairMaps.first;
 
-            // 3. Recursively get ancestry for parents
             final parents = <AncestryNode>[];
 
-            // Male parent
             if (pairMap['male_fish_id'] != null) {
               final maleAncestor = await getFishAncestry(pairMap['male_fish_id'] as String);
               if (maleAncestor != null) parents.add(maleAncestor);
             }
 
-            // Female parents
             if (pairMap['female_fish_ids'] != null) {
               try {
                 final femaleIds = jsonDecode(pairMap['female_fish_ids'] as String) as List<dynamic>;
@@ -411,7 +628,7 @@ class DBHelper {
   Future<List<FryBatch>> getFryBatches() async {
     final db = await database;
     final maps = await db.rawQuery('''
-      SELECT fb.*, m.name as male_name, 'Multiple' as female_name, s.name as strain_name
+      SELECT fb.*, m.name as male_name, 'Multiple' as female_name, s.name as strain_name, s.id as strain_id
       FROM fry_batches fb
       LEFT JOIN breeding_pairs bp ON fb.breeding_pair_id = bp.id
       LEFT JOIN breeder_fishes m ON bp.male_fish_id = m.id
@@ -424,7 +641,7 @@ class DBHelper {
   Future<FryBatch?> getFryBatch(String id) async {
     final db = await database;
     final maps = await db.rawQuery('''
-      SELECT fb.*, m.name as male_name, 'Multiple' as female_name, s.name as strain_name
+      SELECT fb.*, m.name as male_name, 'Multiple' as female_name, s.name as strain_name, s.id as strain_id
       FROM fry_batches fb
       LEFT JOIN breeding_pairs bp ON fb.breeding_pair_id = bp.id
       LEFT JOIN breeder_fishes m ON bp.male_fish_id = m.id
@@ -560,5 +777,55 @@ class DBHelper {
   Future<void> clearAllWaterLogs() async {
     final db = await database;
     await db.delete('water_logs');
+  }
+
+  // ── App Settings CRUD ───────────────────────────────────────────────
+
+  Future<void> saveSetting(String key, String value) async {
+    final db = await database;
+    await db.insert(
+      'app_settings',
+      {'key': key, 'value': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<String?> getSetting(String key) async {
+    final db = await database;
+    final maps = await db.query('app_settings', where: 'key = ?', whereArgs: [key]);
+    if (maps.isEmpty) return null;
+    return maps.first['value'] as String;
+  }
+
+  // ── Tank CRUD ───────────────────────────────────────────────────────
+
+  Future<String> insertTank(Map<String, dynamic> data) async {
+    final db = await database;
+    final id = data['id'] ?? _uuid.v4();
+    data['id'] = id;
+    await db.insert('tanks', data);
+    return id;
+  }
+
+  Future<List<Map<String, dynamic>>> getTanks() async {
+    final db = await database;
+    return await db.query('tanks', orderBy: 'name ASC');
+  }
+
+  Future<Map<String, dynamic>?> getTank(String id) async {
+    final db = await database;
+    final maps = await db.query('tanks', where: 'id = ?', whereArgs: [id]);
+    if (maps.isEmpty) return null;
+    return maps.first;
+  }
+
+  Future<void> updateTank(Map<String, dynamic> data) async {
+    final db = await database;
+    await db.update('tanks', data, where: 'id = ?', whereArgs: [data['id']]);
+  }
+
+  Future<void> deleteTank(String id) async {
+    final db = await database;
+    await db.delete('tanks', where: 'id = ?', whereArgs: [id]);
   }
 }
